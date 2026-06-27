@@ -6,6 +6,18 @@ window.ReplayViewer = function () {
 ReplayViewer.prototype.init = function () {
   this.map = new Map();
 
+  // Charts overlay controls (data is wired up once a replay loads).
+  $("#chartsToggle").on("click", () => this.toggleCharts());
+  $("#charts-close").on("click", () => this.hideCharts());
+  $(document).on("keydown", (e) => {
+    if (e.keyCode === 27) {
+      this.hideCharts();
+    }
+  });
+
+  // Export the full game (start -> end) as an animated GIF.
+  $("#exportGif").on("click", () => this.exportGif());
+
   // Support file drag-and-drop
   $("body").fileReaderJS({
     readAsDefault: "ArrayBuffer",
@@ -129,7 +141,102 @@ ReplayViewer.prototype.process = function (data, length) {
     },
   });
 
+  // Stat charts
+  if (this.charts) {
+    delete this.charts;
+  }
+
+  this.charts = new Charts(this.replay);
+
   return false;
+};
+
+ReplayViewer.prototype.toggleCharts = function () {
+  if (!this.charts) {
+    return;
+  }
+
+  var $overlay = $("#charts-overlay");
+
+  if ($overlay.hasClass("hidden")) {
+    $overlay.removeClass("hidden");
+    this.charts.render();
+  } else {
+    $overlay.addClass("hidden");
+  }
+};
+
+ReplayViewer.prototype.hideCharts = function () {
+  $("#charts-overlay").addClass("hidden");
+};
+
+ReplayViewer.prototype.exportGif = function () {
+  if (!this.replay || !this.map || !this.map.layers) {
+    this.showError("Load a replay first, then export a GIF.");
+    return;
+  }
+
+  var self = this;
+  var $btn = $("#exportGif");
+
+  if ($btn.prop("disabled")) {
+    return;
+  }
+
+  var originalHtml = $btn.html();
+  $btn.prop("disabled", true);
+
+  // Remember the turn the user was viewing so we can restore it afterwards.
+  var savedTurn = this.controlBar ? this.controlBar.getTurn() : this.map.turn;
+
+  function setLabel(text) {
+    $btn.html('<i class="fa fa-spinner fa-spin"></i> ' + text);
+  }
+
+  setLabel("Preparing\u2026");
+
+  var generator = new GifGenerator(this.map, {
+    startTurn: this.replay.meta.startTurn,
+    endTurn: this.replay.meta.endTurn,
+  });
+
+  generator
+    .generate(function (phase, fraction) {
+      var pct = Math.round((fraction || 0) * 100);
+      setLabel((phase === "encoding" ? "Encoding " : "Rendering ") + pct + "%");
+    })
+    .then(function (blob) {
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = self.gifFileName();
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+      }, 4000);
+    })
+    .catch(function (err) {
+      console.error("GIF export failed:", err);
+      self.showError(
+        "GIF export failed: " + (err && err.message ? err.message : err),
+      );
+    })
+    .then(function () {
+      $btn.prop("disabled", false).html(originalHtml);
+
+      // Restore the live map to the turn the user was viewing.
+      if (self.map && typeof savedTurn !== "undefined" && savedTurn !== "") {
+        self.map.renderTurn(savedTurn);
+      }
+    });
+};
+
+ReplayViewer.prototype.gifFileName = function () {
+  var meta = (this.replay && this.replay.meta) || {};
+  var name = (meta.playerCiv || "civ5") + "_replay";
+  return name.replace(/[^a-z0-9_\-]+/gi, "_") + ".gif";
 };
 
 ReplayViewer.prototype.showError = function (message) {

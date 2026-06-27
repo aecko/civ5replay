@@ -54,6 +54,32 @@
 
     <div class="page-header-area">Civilization V Replay Viewer</div>
 
+    <button id="chartsToggle" class="charts-toggle" title="Show stat charts">
+      <i class="fa fa-bar-chart"></i> Charts
+    </button>
+
+    <button
+      id="exportGif"
+      class="charts-toggle gif-export-toggle"
+      title="Export the whole game as an animated GIF"
+    >
+      <i class="fa fa-film"></i> GIF
+    </button>
+
+    <div id="charts-overlay" class="charts-overlay hidden">
+      <div class="charts-modal">
+        <div class="charts-modal-header">
+          <span>Game Statistics</span>
+          <button id="charts-close" class="charts-close" title="Close">
+            <i class="fa fa-times"></i>
+          </button>
+        </div>
+        <div class="charts-tabs"></div>
+        <div class="charts-grid"></div>
+        <div class="charts-legend"></div>
+      </div>
+    </div>
+
     <div class="main-container">
       <div class="top-bar">
         <div class="top-left-corner"></div>
@@ -159,6 +185,8 @@
     <script src="./js/HexLayer.js" type="text/javascript"></script>
     <script src="./js/Map.js" type="text/javascript"></script>
     <script src="./js/Replay.js" type="text/javascript"></script>
+    <script src="./js/Charts.js" type="text/javascript"></script>
+    <script src="./js/GifGenerator.js" type="text/javascript"></script>
     <script src="./js/ReplayViewer.js" type="text/javascript"></script>
     <script src="./js/EventLog.js" type="text/javascript"></script>
     <script src="./js/ControlBar.js" type="text/javascript"></script>
