@@ -9,12 +9,16 @@ window.Map = function () {
   return this;
 };
 
-Map.prototype.initLayers = function (tiles, events, civColors) {
+Map.prototype.initLayers = function (tiles, events, civColors, cityHistories) {
   var self = this;
 
   // Per-replay colour lookup (distinct colour per major civ, black for
   // city-states). Falls back to the global palette if not supplied.
   this.civColors = civColors || {};
+
+  // Remember the grid dimensions so we can map hex (col, row) -> map LatLng.
+  this.rows = tiles.length;
+  this.cols = tiles[0].length;
 
   // Track the state of each tile at every turn
   this.turnStates = [];
@@ -195,6 +199,9 @@ Map.prototype.initLayers = function (tiles, events, civColors) {
     }),
   };
 
+  // Clickable city markers (ownership / growth / construction histories).
+  this.buildCityMarkers(cityHistories);
+
   _.each(this.layers, (layer) => layer.addTo(this.map));
 
   // Add layer switcher
@@ -204,6 +211,7 @@ Map.prototype.initLayers = function (tiles, events, civColors) {
     Features: this.layers.feature,
     Territory: this.layers.territory,
     Cities: this.layers.city,
+    "City info": this.layers.cityMarkers,
     Grid: this.layers.grid,
   };
 
@@ -221,12 +229,6 @@ Map.prototype.initLayers = function (tiles, events, civColors) {
   var west = -180;
   var south = north - tiles.length * 0.3888888889;
   var east = west + tiles[0].length * 2.4285714286;
-
-  function onMapClick(e) {
-    console.log(e.latlng);
-  }
-
-  this.map.on("click", onMapClick);
 
   var bounds = [
     [south, west],
@@ -248,4 +250,235 @@ Map.prototype.renderTurn = function (turn) {
   if (this.layers.territory._map) {
     this.layers.territory.redraw();
   }
+
+  this.updateCityMarkers(turn);
+};
+
+// Convert a hex grid coordinate (col, row) to a map LatLng. This mirrors the
+// pixel placement HexLayer uses at zoom 0, then unprojects through Leaflet's
+// CRS so markers land exactly on the rendered hexes.
+Map.prototype.hexToLatLng = function (col, row) {
+  var hexDistX = Math.sqrt(3); // baseHexWidth at zoom 0
+  var hexDistY = 1.5; // baseHexHeight * 3/4 at zoom 0
+  var x = col * hexDistX + (row % 2 ? hexDistX / 2 : 0);
+  var y = (this.rows - 1 - row) * hexDistY + 1; // +hexHeight/2 origin offset
+  return this.map.unproject([x, y], 0);
+};
+
+// Resolve a civ's display colour (territory tint preferred for visibility).
+Map.prototype.colorFor = function (civ) {
+  var cc = this.civColors[civ] || (window.CIV_COLORS && CIV_COLORS[civ]);
+  if (!cc) {
+    return [160, 160, 160];
+  }
+  return cc.territory || cc.city || [160, 160, 160];
+};
+
+// Build a clickable circle marker for every city lifecycle in the replay.
+Map.prototype.buildCityMarkers = function (cityHistories) {
+  var self = this;
+  this.cityMarkerList = [];
+  var markers = [];
+
+  _.each(cityHistories || {}, function (lifecycles) {
+    _.each(lifecycles, function (lifecycle) {
+      var marker = L.circleMarker(self.hexToLatLng(lifecycle.x, lifecycle.y), {
+        radius: 5,
+        weight: 2,
+        color: "#000",
+        opacity: 0.9,
+        fillColor: "#fff",
+        fillOpacity: 0.95,
+      });
+
+      marker.bindPopup("", {
+        maxWidth: 320,
+        minWidth: 220,
+        className: "city-popup-wrapper",
+      });
+
+      self.cityMarkerList.push({ lifecycle: lifecycle, marker: marker });
+      markers.push(marker);
+    });
+  });
+
+  this.layers.cityMarkers = L.layerGroup(markers);
+};
+
+// Show/hide city markers for the given turn and refresh their colour + popup
+// so the history reflects what has happened up to that point in the replay.
+Map.prototype.updateCityMarkers = function (turn) {
+  if (!this.cityMarkerList || !this.layers || !this.layers.cityMarkers) {
+    return;
+  }
+
+  var group = this.layers.cityMarkers;
+
+  _.each(this.cityMarkerList, (item) => {
+    var lifecycle = item.lifecycle;
+    var marker = item.marker;
+
+    var exists =
+      lifecycle.foundedTurn <= turn &&
+      (lifecycle.razedTurn == null || turn < lifecycle.razedTurn);
+
+    if (!exists) {
+      if (group.hasLayer(marker)) {
+        group.removeLayer(marker);
+      }
+      return;
+    }
+
+    if (!group.hasLayer(marker)) {
+      group.addLayer(marker);
+    }
+
+    var owner = this.currentOwner(lifecycle, turn);
+    var color = this.colorFor(owner);
+    marker.setStyle({ fillColor: "rgb(" + color.join(",") + ")" });
+
+    // Leaflet 0.7.x circle markers don't expose setPopupContent; update the
+    // bound popup directly (and refresh it if it's currently open).
+    var html = this.cityPopupHtml(lifecycle, turn);
+    if (marker._popup) {
+      marker._popup.setContent(html);
+      // If the popup is currently open, _map is set; refresh its layout.
+      if (marker._popup._map && marker._popup.update) {
+        marker._popup.update();
+      }
+    } else {
+      marker.bindPopup(html, {
+        maxWidth: 320,
+        minWidth: 220,
+        className: "city-popup-wrapper",
+      });
+    }
+  });
+};
+
+// The civ that owns a city lifecycle as of the given turn.
+Map.prototype.currentOwner = function (lifecycle, turn) {
+  var owner = lifecycle.founder;
+  for (var i = 0; i < lifecycle.owners.length; i++) {
+    if (lifecycle.owners[i].turn <= turn) {
+      owner = lifecycle.owners[i].civ;
+    }
+  }
+  return owner;
+};
+
+// Render the HTML for a city's history popup, limited to events up to `turn`.
+Map.prototype.cityPopupHtml = function (lifecycle, turn) {
+  var self = this;
+
+  function escapeHtml(str) {
+    return String(str == null ? "" : str).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+
+  function swatch(civ) {
+    var color = self.colorFor(civ);
+    return (
+      '<span class="city-swatch" style="background:rgb(' +
+      color.join(",") +
+      ')"></span>'
+    );
+  }
+
+  function section(title, entries) {
+    var items = (entries || []).filter(function (e) {
+      return e.turn <= turn;
+    });
+
+    var html =
+      '<div class="city-section"><div class="city-section-head">' +
+      title +
+      "</div>";
+
+    if (!items.length) {
+      html +=
+        '<div class="city-empty">No recorded ' +
+        title.toLowerCase() +
+        " events.</div>";
+    } else {
+      html +=
+        '<ul class="city-list">' +
+        items
+          .map(function (e) {
+            return (
+              "<li>" +
+              escapeHtml(e.text) +
+              ' <span class="city-turn">turn ' +
+              e.turn +
+              "</span></li>"
+            );
+          })
+          .join("") +
+        "</ul>";
+    }
+
+    return html + "</div>";
+  }
+
+  var owners = lifecycle.owners.filter(function (o) {
+    return o.turn <= turn;
+  });
+  var current = owners.length ? owners[owners.length - 1] : { civ: lifecycle.founder };
+  var razed = lifecycle.razedTurn != null && lifecycle.razedTurn <= turn;
+
+  var html = '<div class="city-popup">';
+  html += '<div class="city-popup-title">' + escapeHtml(lifecycle.name) + "</div>";
+  html +=
+    '<div class="city-popup-sub">' +
+    swatch(current.civ) +
+    escapeHtml(current.civ || "Unknown") +
+    (razed
+      ? ' &middot; <span class="city-razed">Razed (turn ' +
+        lifecycle.razedTurn +
+        ")</span>"
+      : "") +
+    "</div>";
+
+  // Ownership timeline.
+  html +=
+    '<div class="city-section"><div class="city-section-head">Ownership</div><ul class="city-list">';
+  html +=
+    "<li>" +
+    swatch(lifecycle.founder) +
+    "Founded by " +
+    escapeHtml(lifecycle.founder || "Unknown") +
+    ' <span class="city-turn">turn ' +
+    lifecycle.foundedTurn +
+    "</span></li>";
+  owners.forEach(function (o) {
+    if (o.kind === "captured") {
+      html +=
+        "<li>" +
+        swatch(o.civ) +
+        "Captured by " +
+        escapeHtml(o.civ || "Unknown") +
+        ' <span class="city-turn">turn ' +
+        o.turn +
+        "</span></li>";
+    }
+  });
+  if (razed) {
+    html +=
+      '<li><span class="city-swatch city-swatch-x"></span>Razed by ' +
+      escapeHtml(lifecycle.razedBy || "Unknown") +
+      ' <span class="city-turn">turn ' +
+      lifecycle.razedTurn +
+      "</span></li>";
+  }
+  html += "</ul></div>";
+
+  html += section("Growth", lifecycle.growth);
+  html += section("Construction", lifecycle.construction);
+  if (lifecycle.other && lifecycle.other.length) {
+    html += section("Other", lifecycle.other);
+  }
+
+  html += "</div>";
+  return html;
 };

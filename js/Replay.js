@@ -386,6 +386,142 @@ Replay.prototype.process = function () {
       this.tiles[y][x].y = y;
     }
   }
+
+  // Build per-city histories (ownership, growth, construction) for the
+  // clickable city info popups.
+  this.buildCityHistories();
+};
+
+// Build a per-tile history of every city in the replay. A single tile can host
+// more than one city over the course of a game (founded, razed, re-founded), so
+// `this.cityHistories` maps "x,y" -> array of city lifecycles in chronological
+// order. Each lifecycle records its founder, ownership changes, razing, and any
+// growth / construction details we can salvage from MESSAGE events.
+Replay.prototype.buildCityHistories = function () {
+  var histories = {}; // "x,y" -> [ lifecycle, ... ]
+  var activeByTile = {}; // "x,y" -> lifecycle currently standing on that tile
+
+  function key(x, y) {
+    return x + "," + y;
+  }
+
+  // --- Pass 1: structured ownership lifecycle from city events --------------
+  _.each(this.events, (event) => {
+    if (event.type === "CITY_FOUNDED") {
+      var lifecycle = {
+        name: event.city ? event.city.name : "City",
+        x: event.x,
+        y: event.y,
+        founder: event.civ,
+        foundedTurn: event.turn,
+        razedTurn: null,
+        razedBy: null,
+        owners: [{ turn: event.turn, civ: event.civ, kind: "founded" }],
+        growth: [],
+        construction: [],
+        other: [],
+      };
+
+      (histories[key(event.x, event.y)] =
+        histories[key(event.x, event.y)] || []).push(lifecycle);
+      activeByTile[key(event.x, event.y)] = lifecycle;
+    } else if (event.type === "CITIES_TRANSFERRED") {
+      _.each(event.tiles, (tile) => {
+        var lifecycle = activeByTile[key(tile.x, tile.y)];
+        if (lifecycle) {
+          lifecycle.owners.push({
+            turn: event.turn,
+            civ: event.civ,
+            kind: "captured",
+          });
+        }
+      });
+    } else if (event.type === "CITY_RAZED") {
+      var razed = activeByTile[key(event.x, event.y)];
+      if (razed) {
+        razed.razedTurn = event.turn;
+        razed.razedBy = event.civ;
+        delete activeByTile[key(event.x, event.y)];
+      }
+    }
+  });
+
+  // --- Pass 2: associate free-text MESSAGE events with cities ---------------
+  // Growth and construction details aren't first-class event types, so we mine
+  // them out of message text by matching a city name and bucketing by keyword.
+  var allCities = _.flatten(_.values(histories));
+
+  if (allCities.length) {
+    _.each(this.events, (event) => {
+      if (event.type !== "MESSAGE" || !event.text) {
+        return;
+      }
+
+      var matches = _.filter(allCities, (lifecycle) => {
+        var withinLife =
+          lifecycle.foundedTurn <= event.turn &&
+          (lifecycle.razedTurn == null || event.turn <= lifecycle.razedTurn);
+        return withinLife && nameInText(lifecycle.name, event.text);
+      });
+
+      if (!matches.length) {
+        return;
+      }
+
+      // If multiple cities match (e.g. a name is a substring of another),
+      // prefer the most-recently-founded city that was standing at the time.
+      var lifecycle = _.max(matches, (m) => m.foundedTurn);
+      var bucket = classifyMessage(event.text);
+      lifecycle[bucket].push({ turn: event.turn, text: event.text });
+    });
+  }
+
+  this.cityHistories = histories;
+  this.cities = allCities;
+
+  // Whole-word-ish containment check so "York" doesn't match "New York" and a
+  // city named "Rome" doesn't match the word "chrome".
+  function nameInText(name, text) {
+    if (!name) {
+      return false;
+    }
+
+    var idx = text.indexOf(name);
+
+    while (idx !== -1) {
+      var before = idx === 0 ? " " : text.charAt(idx - 1);
+      var afterPos = idx + name.length;
+      var after = afterPos >= text.length ? " " : text.charAt(afterPos);
+
+      if (/[^A-Za-z0-9]/.test(before) && /[^A-Za-z0-9]/.test(after)) {
+        return true;
+      }
+
+      idx = text.indexOf(name, idx + 1);
+    }
+
+    return false;
+  }
+
+  function classifyMessage(text) {
+    if (
+      /\b(grew|grown|grow|growth|population|expand(?:ed|s)?|now size|reached size|is now home|has reached)\b/i.test(
+        text,
+      )
+    ) {
+      return "growth";
+    }
+
+    if (
+      /\b(built|build(?:s|ing)?|constructed|complet(?:e|ed|es)|finish(?:ed|es)?|wonder|trained|produced|now provides)\b/i.test(
+        text,
+      )
+    ) {
+      return "construction";
+    }
+
+    return "other";
+  }
 };
 
 // switch (tile.type) {

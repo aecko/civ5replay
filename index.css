@@ -835,3 +835,126 @@ input[type="checkbox"]:checked {
   font-size: 13px;
   font-weight: bold;
 }
+
+/* ---------------------------------------------------------------------------
+ * Clickable city history markers + popups
+ * ------------------------------------------------------------------------- */
+
+.leaflet-interactive {
+  cursor: pointer;
+}
+
+.city-popup-wrapper .leaflet-popup-content-wrapper {
+  background: #0b0b0b;
+  color: #ffffc8;
+  border: 1px solid #a58b4c;
+  border-radius: 4px;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.6);
+}
+
+.city-popup-wrapper .leaflet-popup-tip {
+  background: #0b0b0b;
+  border: 1px solid #a58b4c;
+}
+
+.city-popup-wrapper .leaflet-popup-content {
+  margin: 10px 12px;
+  font-family: Verdana, Arial, Helvetica, sans-serif;
+  line-height: 1.35;
+}
+
+.city-popup-wrapper a.leaflet-popup-close-button {
+  color: #a58b4c;
+}
+
+.city-popup {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.city-popup-title {
+  font-size: 15px;
+  font-weight: bold;
+  color: #ffffc8;
+}
+
+.city-popup-sub {
+  display: flex;
+  align-items: center;
+  margin: 2px 0 8px;
+  font-size: 12px;
+  color: #d8cfa0;
+}
+
+.city-razed {
+  color: #ff8a6a;
+  font-weight: bold;
+}
+
+.city-section {
+  margin-top: 8px;
+  border-top: 1px solid #2a2618;
+  padding-top: 6px;
+}
+
+.city-section-head {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #a58b4c;
+  margin-bottom: 4px;
+}
+
+.city-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+
+.city-list li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  padding: 2px 0;
+}
+
+.city-turn {
+  margin-left: auto;
+  padding-left: 8px;
+  color: #8f8762;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.city-empty {
+  font-size: 12px;
+  color: #8f8762;
+  font-style: italic;
+}
+
+.city-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  margin-right: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex: 0 0 auto;
+}
+
+.city-swatch-x {
+  background: #2a2618;
+  position: relative;
+}
+
+.city-swatch-x::after {
+  content: "\00d7";
+  position: absolute;
+  top: -3px;
+  left: 1px;
+  font-size: 11px;
+  line-height: 11px;
+  color: #ff8a6a;
+}
+

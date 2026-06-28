@@ -129,6 +129,7 @@ ReplayViewer.prototype.process = function (data, length) {
     this.replay.tiles,
     this.replay.events,
     this.replay.civColors,
+    this.replay.cityHistories,
   );
 
   this.controlBar = new ControlBar({
