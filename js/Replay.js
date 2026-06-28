@@ -1,308 +1,528 @@
+var Replay = function (file, size) {
+  this.parser = new BinaryParser(file, size);
+  this.meta = {};
+  this.players = [];
+  this.cities = [];
+  this.messages = [];
+  this.datasets = [];
+  this.map = [];
 
+  this.fileConfig = {
+    game: { type: "str", length: 0x04 }, // CIV5
+    _0: "int32", // 01 00 00 0g0
+    version: "varstr",
+    build: "varstr",
+    _1: { type: "byte", length: 0x05 }, // 41 01 00 00 01 ?
+    playerCiv: "varstr",
+    difficulty: "varstr",
+    eraStart: "varstr",
+    eraEnd: "varstr",
+    gameSpeed: "varstr",
+    worldSize: "varstr",
+    mapScript: "varstr",
+    dlc: {
+      type: "array",
+      items: {
+        id: { type: "str", length: 0x10 },
+        enabled: "int32",
+        name: "varstr",
+      },
+    },
+    mods: {
+      type: "array",
+      items: {
+        id: "varstr",
+        version: "int32",
+        name: "varstr",
+      },
+    },
+    _2: "varstr", // 00 00 00 00
+    _3: "varstr", // 00 00 00 00
+    playerColor: "varstr",
+    _4: { type: "byte", length: 0x08 }, // 01 00 00 00 00 00 00 00
+    mapScript2: "varstr",
+    _5: function () {
+      // Heuristic to get around something I don't understand :-(
+      // This section still stumps me - it's variable length, but doesn't
+      // seem to follow the conventions of the rest of the file. Probably
+      // something incredibly stupid I'm going to kick myself for in
+      // retrospect. Examples:
 
-var Replay = function(file, size) {
-	this.parser   = new BinaryParser(file, size)
-	this.meta     = {}
-	this.players  = []
-	this.cities   = []
-	this.messages = []
-	this.datasets = []
-	this.map      = []
+      //	3	3	5	2
+      //	0	0	0	0
+      //	1	1	1	1
+      //	2	2	0	0
+      //	3	3	2	3
+      //	2	5	2	1
+      //	15	1	1	1
+      //	20	3	15	3
+      //	1	9	2	1
+      //	0	10	2	2
+      //	2	15	4	3
+      //	0	1	4	3
+      //		2	0	11
+      //		-1
+      //		0
 
-	this.fileConfig = {
-		game:        {type: 'str', length: 0x04}, // CIV5
-		_0:          'int32', // 01 00 00 0g0
-		version:     'varstr',
-		build:       'varstr',
-		_1:          {type: 'byte', length: 0x05}, // 41 01 00 00 01 ?
-		playerCiv:   'varstr',
-		difficulty:  'varstr',
-		eraStart:    'varstr',
-		eraEnd:      'varstr',
-		gameSpeed:   'varstr',
-		worldSize:   'varstr',
-		mapScript:   'varstr',
-		dlc: {
-			type: 'array',
-			items: {
-				id:      {type: 'str', length: 0x10},
-				enabled: 'int32',
-				name:    'varstr'
-			}
-		},
-		mods: {
-			type: 'array',
-			items: {
-				id:      'varstr',
-				version: 'int32',
-				name:    'varstr'
-			}
-		},
-		_2:            'varstr', // 00 00 00 00
-		_3:            'varstr', // 00 00 00 00
-		playerColor:   'varstr',
-		_4:            {type: 'byte', length: 0x08}, // 01 00 00 00 00 00 00 00
-		mapScript2:    'varstr',
-		_5: function() {
-			// Heuristic to get around something I don't understand :-(
-			// This section still stumps me - it's variable length, but doesn't
-			// seem to follow the conventions of the rest of the file. Probably
-			// something incredibly stupid I'm going to kick myself for in
-			// retrospect. Examples:
+      var unknown = 0;
 
-			//	3	3	5	2
-			//	0	0	0	0
-			//	1	1	1	1
-			//	2	2	0	0
-			//	3	3	2	3
-			//	2	5	2	1
-			//	15	1	1	1
-			//	20	3	15	3
-			//	1	9	2	1
-			//	0	10	2	2
-			//	2	15	4	3
-			//	0	1	4	3
-			//		2	0	11
-			//		-1
-			//		0
+      while (Math.abs(unknown) < 100000) {
+        unknown = this.getInt32();
+      }
 
-			var unknown = 0
+      // We've hit the start year, need to rewind
+      this.view.seek(this.view.tell() - 7);
+    },
+    startTurn: "int32",
+    startYear: "int32",
+    endTurn: "int32",
+    endYear: "varstr",
+    zeroStartYear: "int32",
+    zeroEndYear: "int32",
+    civs: {
+      type: "array",
+      items: {
+        _1: "int32",
+        _2: "int32",
+        _3: "int32",
+        _4: "int32",
+        leader: "varstr",
+        longName: "varstr",
+        name: "varstr",
+        demonym: "varstr",
+      },
+    },
+    datasets: {
+      type: "array",
+      items: {
+        key: "varstr",
+      },
+    },
+    datasetValues: {
+      type: "array",
+      items: {
+        type: "array",
+        items: {
+          type: "array",
+          items: {
+            turn: "int32",
+            value: "int32",
+          },
+        },
+      },
+    },
+    _7: "int32",
+    events: {
+      type: "array",
+      items: {
+        turn: "int32",
+        typeId: "int32",
+        tiles: {
+          type: "array",
+          items: {
+            x: "int16",
+            y: "int16",
+          },
+        },
+        // In LekMod / LekMap replays the original Civ 5 `civId` field is always
+        // 0; the real owning civ id lives in a later extra int32. The record
+        // has three extra int32s before the text compared to vanilla.
+        _civId0: "int32", // always 0 in LekMod replays (ignored)
+        _e1: "int32", // text length (duplicate) / category marker
+        _e2: "int32", // constant marker (0x1f for messages, etc.)
+        civId: "int32", // <-- the actual owning/acting civ id
+        text: "varstr",
+      },
+    },
+    mapWidth: "int32",
+    mapHeight: "int32",
+    tiles: {
+      type: "array",
+      items: {
+        _1: "int32", // always 1?
+        _2: "int32", // always 267?
+        elevationId: "int8",
+        typeId: "int8",
+        featureId: "int8",
+        _5: "int8",
+      },
+    },
+  };
 
-			while (Math.abs(unknown) < 100000) {
-				unknown = this.getInt32()
-			}
+  return this;
+};
 
-			// We've hit the start year, need to rewind
-			this.view.seek(this.view.tell() - 7)
-		},
-		startTurn:     'int32',
-		startYear:     'int32',
-		endTurn:       'int32',
-		endYear:       'varstr',
-		zeroStartYear: 'int32',
-		zeroEndYear:   'int32',
-		civs: {
-			type: 'array',
-			items: {
-				_1:       'int32',
-				_2:       'int32',
-				_3:       'int32',
-				_4:       'int32',
-				leader:   'varstr',
-				longName: 'varstr',
-				name:     'varstr',
-				demonym:  'varstr'
-			}
-		},
-		datasets: {
-			type: 'array',
-			items: {
-				key: 'varstr'
-			}
-		},
-		datasetValues: {
-			type: 'array',
-			items: {
-				type: 'array',
-				items: {
-					type: 'array',
-					items: {
-						turn:  'int32',
-						value: 'int32'
-					}
-				}
-			}
-		},
-		_7: 'int32',
-		events: {
-			type: 'array',
-			items: {
-				turn:   'int32',
-				typeId: 'int32',
-				tiles: {
-					type: 'array',
-					items: {
-						x: 'int16',
-						y: 'int16'
-					}
-				},
-				civId: 'int32',
-				text: 'varstr'
-			}
-		},
-		mapWidth:  'int32',
-		mapHeight: 'int32',
-		tiles: {
-			type: 'array',
-			items: {
-				_1:          'int32', // always 1?
-				_2:          'int32', // always 267?
-				elevationId: 'int8',
-				typeId:      'int8',
-				featureId:   'int8',
-				_5:          'int8'
-			}
-		}
-	}
+Replay.prototype.process = function () {
+  // Do initial basic parsing
+  this.rawData = this.parser.parseItemsTraced(this.fileConfig, false);
 
-	return this
-}
+  // Store everything but civs / tiles / datasets / events in this.meta
+  this.meta = _.omit(this.rawData, [
+    "civs",
+    "datasets",
+    "datasetValues",
+    "events",
+    "tiles",
+  ]);
 
-Replay.prototype.process = function() {
-	// Do initial basic parsing
-	this.rawData = this.parser.parseItems(this.fileConfig, false)
+  // Civs are fine as is
+  this.civs = this.rawData.civs;
 
-	// Store everything but civs / tiles / datasets / events in this.meta
-	this.meta = _.omit(this.rawData, ['civs', 'datasets', 'datasetValues', 'events', 'tiles'])
+  // Build a per-replay colour lookup (distinct colour per major civ, black for
+  // city-states). Keyed by civ name to match `event.civ` / `state.owner`.
+  this.civColors = buildCivColorMap(this.civs);
 
-	// Civs are fine as is
-	this.civs = this.rawData.civs
+  // Organize dataset values by civ id and dataset name
+  var datasetNames = _.pluck(this.rawData.datasets, "key");
+  this.datasets = _(this.rawData.datasets)
+    .chain()
+    .pluck("key")
+    .map((key, datasetIndex) => {
+      return _.pluck(this.rawData.datasetValues, datasetIndex);
+    })
+    .value();
 
-	// Organize dataset values by civ id and dataset name
-	var datasetNames = _.pluck(this.rawData.datasets, 'key')
-	this.datasets = _(this.rawData.datasets).chain().pluck('key').map((key, datasetIndex) => {
-		return _.pluck(this.rawData.datasetValues, datasetIndex)
-	}).value()
+  this.datasets = _.zipObject(datasetNames, this.datasets);
 
-	this.datasets = _.zipObject(datasetNames, this.datasets)
+  // Add human-readable stuff to events
+  var cities = {};
+  this.events = [];
 
-	// Add human-readable stuff to events
-	var cities = {}
-	this.events = []
+  _.each(this.rawData.events, (event, i) => {
+    // There may be multiple events combined into one to save space
+    var eventsToAdd = [event];
 
-	_.each(this.rawData.events, (event, i) => {
-		// There may be multiple events combined into one to save space
-		var eventsToAdd = [event]
+    event.index = i;
+    event.civ = this.civs[event.civId] ? this.civs[event.civId].name : null;
 
-		event.index = i
-		event.civ   = this.civs[event.civId] ? this.civs[event.civId].name : null
+    // Add type name
+    switch (event.typeId) {
+      case 0:
+        event.type = "MESSAGE";
+        break;
+      case 1:
+        event.type = "CITY_FOUNDED";
+        break;
+      case 2:
+        event.type = "TILES_CLAIMED";
+        break;
+      case 3:
+        event.type = "CITIES_TRANSFERRED";
+        break;
+      case 4:
+        event.type = "CITY_RAZED";
+        break;
+      case 5:
+        event.type = "RELIGION_FOUNDED";
+        break;
+      case 6:
+        event.type = "PANTHEON_SELECTED";
+        break;
+      default:
+        event.type = event.typeId;
+        break;
+    }
 
-		// Add type name
-		switch (event.typeId) {
-			case 0:  event.type  = 'MESSAGE';            break
-			case 1:  event.type  = 'CITY_FOUNDED';       break
-			case 2:  event.type  = 'TILES_CLAIMED';      break
-			case 3:  event.type  = 'CITIES_TRANSFERRED'; break
-			case 4:  event.type  = 'CITY_RAZED';         break
-			case 5:  event.type  = 'RELIGION_FOUNDED';   break
-			case 6:  event.type  = 'PANTHEON_SELECTED';  break
-			default: event.type  = event.typeId;         break
-		}
+    // Add x/y reference to keep things easy
+    if (
+      event.tiles.length == 1 &&
+      event.type != "TILES_CLAIMED" &&
+      event.type != "CITIES_CLAIMED"
+    ) {
+      event.x = event.tiles[0].x;
+      event.y = event.tiles[0].y;
+    }
 
-		// Add x/y reference to keep things easy
-		if (event.tiles.length == 1 && event.type != 'TILES_CLAIMED' && event.type != 'CITIES_CLAIMED') {
-			event.x = event.tiles[0].x
-			event.y = event.tiles[0].y
-		}
+    if (event.type == "CITY_FOUNDED") {
+      // Keep track of the city
+      var cityName = event.text.replace(" is founded.", "");
+      event.city = { name: cityName, owner: event.civ };
+      cities[event.x + "," + event.y] = event.city;
+    } else if (event.type == "CITY_RAZED") {
+      event.x = event.tiles[0].x;
+      event.y = event.tiles[0].y;
+      event.city = cities[event.x + "," + event.y];
+      event.text = `${event.city.name} has been burned to the ground by ${event.civ}!`;
 
-		if (event.type == 'CITY_FOUNDED') {
-			// Keep track of the city
-			var cityName = event.text.replace(' is founded.', '')
-			event.city = {name: cityName, owner: event.civ}
-			cities[event.x + ',' + event.y] = event.city
-		}
-		else if (event.type == 'CITY_RAZED') {
-			event.x    = event.tiles[0].x
-			event.y    = event.tiles[0].y
-			event.city = cities[event.x + ',' + event.y]
-			event.text = `${event.city.name} has been burned to the ground by ${event.civ}!`
+      // Mass razings are compounded into one event; we want to separate them
+      _.each(event.tiles.slice(1), (tile) => {
+        var eventCopy = Object.assign({}, event);
+        eventCopy.x = tile.x;
+        eventCopy.y = tile.y;
+        eventCopy.city = cities[eventCopy.x + "," + eventCopy.y];
+        eventCopy.text = `${eventCopy.city.name} has been burned to the ground by ${eventCopy.civ}!`;
+        eventsToAdd.push(eventCopy);
+      });
+    } else if (event.type == "CITIES_TRANSFERRED") {
+      var cityNames = _.map(event.tiles, (tile) => {
+        return cities[tile.x + "," + tile.y].name;
+      });
 
-			// Mass razings are compounded into one event; we want to separate them
-			_.each(event.tiles.slice(1), tile => {
-				var eventCopy  = Object.assign({}, event)
-				eventCopy.x    = tile.x
-				eventCopy.y    = tile.y
-				eventCopy.city = cities[eventCopy.x + ',' + eventCopy.y]
-				eventCopy.text = `${eventCopy.city.name} has been burned to the ground by ${eventCopy.civ}!`
-				eventsToAdd.push(eventCopy)
-			})
-		}
-		else if (event.type == 'CITIES_TRANSFERRED') {
-			var cityNames = _.map(event.tiles, tile => {
-				return cities[tile.x + ',' + tile.y].name
-			})
+      if (cityNames.length == 1) {
+        event.text = `${event.civ} now controls the city of ${cityNames[0]}.`;
+      } else {
+        var lastCity = cityNames.pop();
 
-			if (cityNames.length == 1) {
-				event.text = `${event.civ} now controls the city of ${cityNames[0]}.`
-			}
-			else {
-				var lastCity = cityNames.pop()
+        var citiesString =
+          cityNames.length == 1 ? cityNames[0] : cityNames.join(", ") + ",";
 
-				var citiesString = cityNames.length == 1 ? cityNames[0] : (cityNames.join(', ') + ',')
+        event.text = `${event.civ} now controls the cities of ${citiesString} and ${lastCity}.`;
+      }
 
-				event.text = `${event.civ} now controls the cities of ${citiesString} and ${lastCity}.`
-			}
+      // Egypt now controls the city of Blah.
+      // Egypt now controls the cities of Blah and Blah.
+      // Egypt now controls the cities of Blah, Blah, and Blah.
+    }
 
-			// Egypt now controls the city of Blah.
-			// Egypt now controls the cities of Blah and Blah.
-			// Egypt now controls the cities of Blah, Blah, and Blah.
-		}
+    if (event.type == "TILES_CLAIMED") {
+      if (event.civ) {
+        event.text = `${event.civ} has claimed ${event.tiles.length} tile${event.tiles.length > 1 ? "s" : ""}.`;
+      } else {
+        event.text = `${event.tiles.length} tile${event.tiles.length > 1 ? "s have" : " has"} been abandoned!`;
+      }
+    }
 
-		if (event.type == 'TILES_CLAIMED') {
-			if (event.civ) {
-				event.text = `${event.civ} has claimed ${event.tiles.length} tile${event.tiles.length > 1 ? 's' : ''}.`
-			}
-			else {
-				event.text = `${event.tiles.length} tile${event.tiles.length > 1 ? 's have' : ' has'} been abandoned!`
-			}
-		}
+    this.events = this.events.concat(eventsToAdd);
 
-		this.events = this.events.concat(eventsToAdd)
+    // if (!event.text) {
+    // 	console.dir(event)
+    // }
+  });
 
-		// if (!event.text) {
-		// 	console.dir(event)
-		// }
-	})
+  // Add human-readable stuff to tiles
+  this.tiles = _.each(this.rawData.tiles, (tile, i) => {
+    switch (tile.elevationId) {
+      case 0:
+        tile.elevation = "MOUNTAIN";
+        break;
+      case 1:
+        tile.elevation = "HILLS";
+        break;
+      case 2:
+        tile.elevation = "ABOVE_SEA_LEVEL";
+        break;
+      case 3:
+        tile.elevation = "BELOW_SEA_LEVEL";
+        break;
+      default:
+        tile.elevation = tile.elevationId;
+        break;
+    }
 
-	// Add human-readable stuff to tiles
-	this.tiles = _.each(this.rawData.tiles, (tile, i) => {
-		switch (tile.elevationId) {
-			case 0:  tile.elevation = 'MOUNTAIN';        break
-			case 1:  tile.elevation = 'HILLS';           break
-			case 2:  tile.elevation = 'ABOVE_SEA_LEVEL'; break
-			case 3:  tile.elevation = 'BELOW_SEA_LEVEL'; break
-			default: tile.elevation = tile.elevationId;  break
-		}
+    switch (tile.typeId) {
+      case 0:
+        tile.type = "GRASSLAND";
+        break;
+      case 1:
+        tile.type = "PLAINS";
+        break;
+      case 2:
+        tile.type = "DESERT";
+        break;
+      case 3:
+        tile.type = "TUNDRA";
+        break;
+      case 4:
+        tile.type = "SNOW";
+        break;
+      case 5:
+        tile.type = "COAST";
+        break;
+      case 6:
+        tile.type = "OCEAN";
+        break;
+      default:
+        tile.type = tile.typeId;
+        break;
+    }
 
-		switch (tile.typeId) {
-			case 0:  tile.type = 'GRASSLAND'; break
-			case 1:  tile.type = 'PLAINS';    break
-			case 2:  tile.type = 'DESERT';    break
-			case 3:  tile.type = 'TUNDRA';    break
-			case 4:  tile.type = 'SNOW';      break
-			case 5:  tile.type = 'COAST';     break
-			case 6:  tile.type = 'OCEAN';     break
-			default: tile.type = tile.typeId; break
-		}
+    switch (tile.featureId) {
+      case -1:
+        tile.feature = "NO_FEATURE";
+        break;
+      case 0:
+        tile.feature = "ICE";
+        break;
+      case 1:
+        tile.feature = "JUNGLE";
+        break;
+      case 2:
+        tile.feature = "MARSH";
+        break;
+      case 3:
+        tile.feature = "OASIS";
+        break;
+      case 4:
+        tile.feature = "FLOOD_PLAINS";
+        break;
+      case 5:
+        tile.feature = "FOREST";
+        break;
+      case 15:
+        tile.feature = "CERRO_DE_POTOSI";
+        break;
+      case 17:
+        tile.feature = "ATOLL";
+        break;
+      case 18:
+        tile.feature = "SRI_PADA";
+        break;
+      case 19:
+        tile.feature = "MT_SINAI";
+        break;
+      default:
+        tile.feature = tile.featureId;
+        break;
+      // TODO: enumerate the rest of the natural wonders and feature types
+    }
+  });
 
-		switch (tile.featureId) {
-			case -1: tile.feature = 'NO_FEATURE';      break
-			case  0: tile.feature = 'ICE';             break
-			case  1: tile.feature = 'JUNGLE';          break
-			case  2: tile.feature = 'MARSH';           break
-			case  3: tile.feature = 'OASIS';           break
-			case  4: tile.feature = 'FLOOD_PLAINS';    break
-			case  5: tile.feature = 'FOREST';          break
-			case 15: tile.feature = 'CERRO_DE_POTOSI'; break
-			case 17: tile.feature = 'ATOLL';           break
-			case 18: tile.feature = 'SRI_PADA';        break
-			case 19: tile.feature = 'MT_SINAI';        break
-			default: tile.feature = tile.featureId;    break
-			// TODO: enumerate the rest of the natural wonders and feature types
-		}
-	})
+  // Chunk the tiles a 2D array
+  this.tiles = _.chunk(this.tiles, this.meta.mapWidth);
 
-	// Chunk the tiles a 2D array
-	this.tiles = _.chunk(this.tiles, this.meta.mapWidth)
+  for (var y = 0; y < this.tiles.length; y++) {
+    for (var x = 0; x < this.tiles[y].length; x++) {
+      this.tiles[y][x].x = x;
+      this.tiles[y][x].y = y;
+    }
+  }
 
-	for (var y = 0; y < this.tiles.length; y++) {
-		for (var x = 0; x < this.tiles[y].length; x++) {
-			this.tiles[y][x].x = x
-			this.tiles[y][x].y = y
-		}
-	}
-}
+  // Build per-city histories (ownership, growth, construction) for the
+  // clickable city info popups.
+  this.buildCityHistories();
+};
 
+// Build a per-tile history of every city in the replay. A single tile can host
+// more than one city over the course of a game (founded, razed, re-founded), so
+// `this.cityHistories` maps "x,y" -> array of city lifecycles in chronological
+// order. Each lifecycle records its founder, ownership changes, razing, and any
+// growth / construction details we can salvage from MESSAGE events.
+Replay.prototype.buildCityHistories = function () {
+  var histories = {}; // "x,y" -> [ lifecycle, ... ]
+  var activeByTile = {}; // "x,y" -> lifecycle currently standing on that tile
+
+  function key(x, y) {
+    return x + "," + y;
+  }
+
+  // --- Pass 1: structured ownership lifecycle from city events --------------
+  _.each(this.events, (event) => {
+    if (event.type === "CITY_FOUNDED") {
+      var lifecycle = {
+        name: event.city ? event.city.name : "City",
+        x: event.x,
+        y: event.y,
+        founder: event.civ,
+        foundedTurn: event.turn,
+        razedTurn: null,
+        razedBy: null,
+        owners: [{ turn: event.turn, civ: event.civ, kind: "founded" }],
+        growth: [],
+        construction: [],
+        other: [],
+      };
+
+      (histories[key(event.x, event.y)] =
+        histories[key(event.x, event.y)] || []).push(lifecycle);
+      activeByTile[key(event.x, event.y)] = lifecycle;
+    } else if (event.type === "CITIES_TRANSFERRED") {
+      _.each(event.tiles, (tile) => {
+        var lifecycle = activeByTile[key(tile.x, tile.y)];
+        if (lifecycle) {
+          lifecycle.owners.push({
+            turn: event.turn,
+            civ: event.civ,
+            kind: "captured",
+          });
+        }
+      });
+    } else if (event.type === "CITY_RAZED") {
+      var razed = activeByTile[key(event.x, event.y)];
+      if (razed) {
+        razed.razedTurn = event.turn;
+        razed.razedBy = event.civ;
+        delete activeByTile[key(event.x, event.y)];
+      }
+    }
+  });
+
+  // --- Pass 2: associate free-text MESSAGE events with cities ---------------
+  // Growth and construction details aren't first-class event types, so we mine
+  // them out of message text by matching a city name and bucketing by keyword.
+  var allCities = _.flatten(_.values(histories));
+
+  if (allCities.length) {
+    _.each(this.events, (event) => {
+      if (event.type !== "MESSAGE" || !event.text) {
+        return;
+      }
+
+      var matches = _.filter(allCities, (lifecycle) => {
+        var withinLife =
+          lifecycle.foundedTurn <= event.turn &&
+          (lifecycle.razedTurn == null || event.turn <= lifecycle.razedTurn);
+        return withinLife && nameInText(lifecycle.name, event.text);
+      });
+
+      if (!matches.length) {
+        return;
+      }
+
+      // If multiple cities match (e.g. a name is a substring of another),
+      // prefer the most-recently-founded city that was standing at the time.
+      var lifecycle = _.max(matches, (m) => m.foundedTurn);
+      var bucket = classifyMessage(event.text);
+      lifecycle[bucket].push({ turn: event.turn, text: event.text });
+    });
+  }
+
+  this.cityHistories = histories;
+  this.cities = allCities;
+
+  // Whole-word-ish containment check so "York" doesn't match "New York" and a
+  // city named "Rome" doesn't match the word "chrome".
+  function nameInText(name, text) {
+    if (!name) {
+      return false;
+    }
+
+    var idx = text.indexOf(name);
+
+    while (idx !== -1) {
+      var before = idx === 0 ? " " : text.charAt(idx - 1);
+      var afterPos = idx + name.length;
+      var after = afterPos >= text.length ? " " : text.charAt(afterPos);
+
+      if (/[^A-Za-z0-9]/.test(before) && /[^A-Za-z0-9]/.test(after)) {
+        return true;
+      }
+
+      idx = text.indexOf(name, idx + 1);
+    }
+
+    return false;
+  }
+
+  function classifyMessage(text) {
+    if (
+      /\b(grew|grown|grow|growth|population|expand(?:ed|s)?|now size|reached size|is now home|has reached)\b/i.test(
+        text,
+      )
+    ) {
+      return "growth";
+    }
+
+    if (
+      /\b(built|build(?:s|ing)?|constructed|complet(?:e|ed|es)|finish(?:ed|es)?|wonder|trained|produced|now provides)\b/i.test(
+        text,
+      )
+    ) {
+      return "construction";
+    }
+
+    return "other";
+  }
+};
 
 // switch (tile.type) {
 // 	case 'GRASSLAND': setPixel(x * 20, (replay.mapHeight - y - 1) * 20, 115, 134,  57); break
@@ -313,17 +533,17 @@ Replay.prototype.process = function() {
 // 	case 'COAST':     setPixel(x * 20, (replay.mapHeight - y - 1) * 20,  90, 145, 143); break
 // 	case 'OCEAN':     setPixel(x * 20, (replay.mapHeight - y - 1) * 20,  49,  77,  99); break
 // }
-	//
-	//
-	//
-	//
-	//
-	//
-	//
-	// for (var y = 0; y < replay.mapHeight; y++) {
-	// 	for (var x = 0; x < replay.mapWidth; x++) {
-	// 		var tile = replay.tiles[(y * replay.mapWidth) + x]
-	//
-	// 	}
-	// }
+//
+//
+//
+//
+//
+//
+//
+// for (var y = 0; y < replay.mapHeight; y++) {
+// 	for (var x = 0; x < replay.mapWidth; x++) {
+// 		var tile = replay.tiles[(y * replay.mapWidth) + x]
+//
+// 	}
+// }
 // }
